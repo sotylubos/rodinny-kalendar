@@ -1488,7 +1488,7 @@ function openEditor(e, preset, draft){
   const d = e ? {
       title:e.title, member_id:e.member_id, ids:idsOf(e), date:evStartKey(e), endDate:evEndKey(e), all_day:e.all_day, birth_year:e.birth_year, invite:master(e).invite, inviter:master(e).inviter,
       start: e.all_day?'09:00':hm(new Date(e.starts_at)), end: (!e.all_day && e.ends_at)?hm(new Date(e.ends_at)):'', note:e.note||''
-    } : Object.assign({ title:'', member_id: me.id, date: selDay < todayKey() ? todayKey() : selDay, endDate:null, all_day:false, start:'09:00', end:'10:00', note:'' }, preset||{});
+    } : Object.assign({ title:'', member_id: me.id, date: selDay < todayKey() ? todayKey() : selDay, endDate:null, all_day:false, start:'09:00', end:'', note:'' }, preset||{});
   if (!d.endDate) d.endDate = d.date;
   const m0 = e ? master(e) : null;
   let rep = (m0 && m0.rrule) || (draft && d.rrule) || 'none', scope = 'all';
@@ -1504,8 +1504,10 @@ function openEditor(e, preset, draft){
     <div class="toggle"><span>🙋 Kdo se přidá? <small style="font-weight:500;color:var(--muted)">pozve ostatní</small></span><button class="sw" id="f-invite" aria-label="Pozvat ostatní"></button></div>
     <div class="row2"><label class="field"><span id="l-date">Datum</span><input class="inp" type="date" id="f-date" value="${d.date}"></label>
       <label class="field" id="w-enddate"><span>Do</span><input class="inp" type="date" id="f-enddate" value="${d.endDate}"></label></div>
-    <div class="row2" id="w-times"><label class="field"><span>Od</span><input class="inp" type="time" id="f-start" value="${d.start}"></label>
-      <label class="field"><span>Do</span><input class="inp" type="time" id="f-end" value="${d.end}"></label></div>
+    <div id="w-times"><div class="row2"><label class="field"><span>Začátek</span><input class="inp" type="time" id="f-start" value="${d.start}"></label>
+      <label class="field" id="w-end"><span>Konec</span><input class="inp" type="time" id="f-end" value="${d.end}"></label></div>
+      <button type="button" class="btn ghost" id="f-addend" style="width:100%;max-width:none;margin:-4px 0 12px">＋ Přidat čas konce</button>
+      <button type="button" class="btn ghost hidden" id="f-rmend" style="width:100%;max-width:none;margin:-4px 0 12px">✕ Bez času konce</button></div>
     ${m0&&m0.rrule?'<div class="field"><span>Změnit</span><div class="who" id="f-scope"><button data-s="all" class="on" style="background:var(--accent)">Tuto i všechny další</button><button data-s="one">Jen tuto</button></div></div>':''}
     ${true?`<label class="field" id="w-rep"><span>Opakovat</span><select class="inp" id="f-rep">
       <option value="none">Neopakovat</option><option value="daily">Každý den</option><option value="workdays">Každý pracovní den (po–pá)</option>
@@ -1517,13 +1519,16 @@ function openEditor(e, preset, draft){
     let who = d.ids ? [...d.ids] : (d.member_id ? [d.member_id] : []), allDay = d.all_day, inviteOn = !!d.invite;
     const setWho = () => s.querySelectorAll('#f-who button').forEach(b => { const on = b.dataset.id ? who.includes(b.dataset.id) : !who.length; b.classList.toggle('on',on); b.style.background = on ? b.dataset.c : ''; });
     const setAll = () => { s.querySelector('#f-allday').classList.toggle('on',allDay); s.querySelector('#w-times').classList.toggle('hidden',allDay); s.querySelector('#w-enddate').classList.toggle('hidden',!allDay); s.querySelector('#l-date').textContent = allDay?'Od':'Datum'; };
-    setWho(); setAll();
+    const setEnd = on => { s.querySelector('#w-end').classList.toggle('hidden',!on); s.querySelector('#f-addend').classList.toggle('hidden',on); s.querySelector('#f-rmend').classList.toggle('hidden',!on); if(!on) s.querySelector('#f-end').value=''; };
+    setWho(); setAll(); setEnd(!!d.end);
+    s.querySelector('#f-addend').onclick = () => { const st=s.querySelector('#f-start').value||'09:00'; const [h,mi]=st.split(':').map(Number); setEnd(true); s.querySelector('#f-end').value=pad((h+1)%24)+':'+pad(mi); };
+    s.querySelector('#f-rmend').onclick = () => setEnd(false);
     s.querySelector('#f-who').onclick = ev => { const b=ev.target.closest('button'); if(!b) return; const id=b.dataset.id; if (!id) who = []; else who = who.includes(id) ? who.filter(x=>x!==id) : [...who, id]; setWho(); };
     s.querySelector('#f-allday').onclick = () => { allDay=!allDay; setAll(); };
     const invSw = s.querySelector('#f-invite'); invSw.classList.toggle('on', inviteOn); invSw.onclick = () => { inviteOn = !inviteOn; invSw.classList.toggle('on', inviteOn); if (inviteOn && !who.length) { who = [me.id]; setWho(); } };
     s.querySelector('#f-title').addEventListener('input', ev => { s.querySelector('#w-by').classList.toggle('hidden', !hasYear(ev.target.value)); s.querySelector('#l-by').textContent = yearLbl(ev.target.value); });
     s.querySelector('#f-date').onchange = ev => { const ed=s.querySelector('#f-enddate'); if (ed.value < ev.target.value) ed.value = ev.target.value; };
-    s.querySelector('#f-start').onchange = ev => { const en=s.querySelector('#f-end'); if(!en.value || en.value<=ev.target.value){ const [h,mi]=ev.target.value.split(':').map(Number); en.value=pad((h+1)%24)+':'+pad(mi); } };
+    s.querySelector('#f-start').onchange = ev => { const en=s.querySelector('#f-end'); if(en.value && en.value<=ev.target.value){ const [h,mi]=ev.target.value.split(':').map(Number); en.value=pad((h+1)%24)+':'+pad(mi); } };
     const r = s.querySelector('#f-rep'); if (r){ r.value = rep; s.querySelector('#w-until').classList.toggle('hidden', rep==='none'); if (lastKey) s.querySelector('#f-until').value = lastKey; }
     const sc = s.querySelector('#f-scope'); if (sc) sc.onclick = ev => { const b=ev.target.closest('button'); if(!b) return; scope=b.dataset.s; sc.querySelectorAll('button').forEach(x=>{ x.classList.toggle('on',x===b); x.style.background = x===b?'var(--accent)':''; }); s.querySelector('#w-rep').classList.toggle('hidden', scope==='one'); s.querySelector('#w-until').classList.toggle('hidden', scope==='one' || rep==='none'); };
     if (r) r.onchange = () => { rep=r.value; s.querySelector('#w-until').classList.toggle('hidden', rep==='none'); if (rep==='yearly' && !allDay){ allDay=true; setAll(); } };
