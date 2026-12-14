@@ -371,6 +371,8 @@ textarea.inp{height:84px;padding:12px 14px;resize:none}
 .sw{width:46px;height:28px;border-radius:999px;background:var(--line);position:relative;transition:.2s;flex:none}
 .sw::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}
 .sw.on{background:var(--accent)} .sw.on::after{left:21px}
+.toggle[hidden],.push-ask[hidden]{display:none}
+.push-ask{display:block;width:calc(100% - 24px);margin:8px 12px;padding:10px 14px;border-radius:14px;border:0;background:var(--accent);color:#fff;font-family:inherit;font-size:15px;font-weight:700}
 .who{display:flex;gap:8px;flex-wrap:wrap}
 .who button{height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--card);font-weight:700;font-size:14px;display:inline-flex;align-items:center;gap:7px}
 .who button .dot{width:10px;height:10px;border-radius:50%}
@@ -512,6 +514,7 @@ textarea.inp{height:84px;padding:12px 14px;resize:none}
       <button class="icon-btn" id="btn-search" aria-label="Hledat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
       <button class="info-i" id="btn-info" aria-label="Nápověda" hidden>i</button>
   </div>
+  <button class="push-ask" id="push-ask" hidden></button>
   <main id="main"></main>
   <div class="dock">
   <div class="seg" id="seg">
@@ -694,7 +697,7 @@ async function boot(){
     $('#noaccess-text').innerHTML = 'Jste přihlášeni jako <b>'+esc(user.email)+'</b>. Požádejte někoho z rodiny, ať tento e-mail přidá v aplikaci v Nastavení.';
     show('noaccess'); return;
   }
-  show('app'); render();
+  show('app'); render(); ensurePush();
   if (location.hash === '#ankety'){ history.replaceState(null, '', location.pathname); setView('poll'); }
   await loadEvents(); loadCats(); loadShop(); loadKnown(); loadWishes(); loadPolls();
   subscribe();
@@ -753,7 +756,7 @@ function subscribe(){
   sb.channel('wish').on('postgres_changes', { event:'*', schema:'public', table:'wishes' }, () => loadWishes()).on('postgres_changes', { event:'*', schema:'public', table:'wish_people' }, () => loadWishes()).subscribe();
   sb.channel('poll').on('postgres_changes', { event:'*', schema:'public', table:'polls' }, () => loadPolls()).on('postgres_changes', { event:'*', schema:'public', table:'poll_answers' }, () => loadPolls()).subscribe();
 }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState==='visible' && me){ loadEvents(); loadCats(); loadShop(); loadKnown(); loadWishes(); loadPolls(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState==='visible' && me){ ensurePush(); loadEvents(); loadCats(); loadShop(); loadKnown(); loadWishes(); loadPolls(); } });
 
 /* ================= nákupní seznam ================= */
 let wishes = [], wPeople = [], wOcc = 'all', wDet = null;
@@ -1833,6 +1836,8 @@ function openSettings(){
     <div class="actions" style="margin:0 0 12px"><button class="btn ghost" id="s-help">❓ Nápověda</button><button class="btn ghost" id="s-idea">💡 Mám nápad</button></div>
     <div class="toggle"><span>Upozornění<br><small style="color:var(--muted);font-weight:500">V 7:00, v 19:00 a když událost začíná</small></span><button class="sw" id="s-push" aria-label="Upozornění"></button></div>
     <p class="hint" data-keep id="s-push-hint"></p>
+    <div class="toggle" id="w-sound" hidden><span>Zvuk upozornění</span><button class="sw" id="s-sound" aria-label="Zvuk upozornění"></button></div>
+    <p class="hint">Zapnutá upozornění si Šotendář sám obnovuje. Zvuk platí jen pro tento telefon, hlasitost řídí nastavení telefonu. Aby chodila spolehlivě, v Nastavení telefonu → Aplikace → Šotendář (nebo Chrome) povolte Oznámení a u Baterie vyberte Neomezeno.</p>
     <details class="fam"><summary><span class="fam-av">${members.map(m=>`<span class="avatar" style="background:${m.color}">${esc(m.name[0])}</span>`).join('')}</span><span class="fam-t"><b>Rodina</b><small>${members.map(m=>esc(m.name)).join(', ')}</small></span><span class="fam-chev">›</span></summary>
     <p class="hint">Jména, barvy a e-maily. Každý se přihlašuje svým Google e-mailem.</p>
     <div id="s-list">${members.map(m=>`
@@ -1869,6 +1874,42 @@ function pushSupported(){ return 'serviceWorker' in navigator && 'PushManager' i
 function isStandalone(){ return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; }
 function b64ToBytes(s){ s = s.replace(/-/g,'+').replace(/_/g,'/'); s += '='.repeat((4 - s.length % 4) % 4); return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
 async function currentSub(){ try { const r = await navigator.serviceWorker.ready; return await r.pushManager.getSubscription(); } catch(e){ return null; } }
+/* Upozornění drží zapnutá: když telefon přihlášení zahodí, obnoví se samo. Vypne je jen přepínač v nastavení. */
+const pushOff = () => lsGet('rk-push') === 'off';
+async function savePushSub(sub){
+  const j = sub.toJSON(), old = lsGet('rk-push-sync') || {};
+  if (old.ep === j.endpoint && old.id === me.id && Date.now() - old.t < 864e5) return; // šetří databázi
+  const { error } = await sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, member_id: me.id });
+  if (error) throw error;
+  if (old.ep && old.ep !== j.endpoint) await sb.from('push_subscriptions').delete().eq('endpoint', old.ep);
+  lsSet('rk-push-sync', { ep: j.endpoint, id: me.id, t: Date.now() });
+}
+async function subscribePush(){
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
+  await savePushSub(sub);
+}
+let pushBusy = false;
+async function ensurePush(){
+  const bar = $('#push-ask');
+  if (!me || !pushSupported() || pushOff()){ bar.hidden = true; return; }
+  const perm = Notification.permission;
+  if (perm === 'granted'){
+    bar.hidden = true;
+    if (pushBusy) return; pushBusy = true;
+    try { await subscribePush(); } catch(e){ console.warn('push', e); } finally { pushBusy = false; }
+    return;
+  }
+  if (perm === 'denied'){
+    bar.textContent = '🔕 Telefon má upozornění pro Šotendář zakázaná. Povolte je v nastavení telefonu.';
+    bar.disabled = true; bar.hidden = !lsGet('rk-push-sync'); return;
+  }
+  bar.textContent = '🔔 Zapnout upozornění'; bar.disabled = false; bar.hidden = false;
+  bar.onclick = async () => { if (await Notification.requestPermission() === 'granted') lsSet('rk-push', 'on'); ensurePush(); };
+}
+/* zvuk čte service worker, proto je uložený v Cache */
+async function getSilent(){ try { return !!(await (await caches.open('rk-prefs')).match('silent')); } catch(e){ return false; } }
+async function setSilent(v){ const c = await caches.open('rk-prefs'); if (v) await c.put('silent', new Response('1')); else await c.delete('silent'); }
 async function initPushToggle(s){
   const sw = s.querySelector('#s-push'), hint = s.querySelector('#s-push-hint');
   const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
@@ -1879,6 +1920,10 @@ async function initPushToggle(s){
   }
   let on = !!(await currentSub()) && Notification.permission === 'granted';
   sw.classList.toggle('on', on);
+  const wSound = s.querySelector('#w-sound'), snd = s.querySelector('#s-sound');
+  let silent = await getSilent();
+  wSound.hidden = !on; snd.classList.toggle('on', !silent);
+  snd.onclick = async () => { try { await setSilent(!silent); silent = !silent; snd.classList.toggle('on', !silent); } catch(e){ toast('Nepovedlo se uložit'); } };
   if (Notification.permission === 'denied') hint.textContent = 'Upozornění jsou v telefonu zakázaná. Povolte je v nastavení telefonu u této aplikace.';
   sw.onclick = async () => {
     sw.disabled = true;
@@ -1886,18 +1931,16 @@ async function initPushToggle(s){
       if (!on){
         const perm = await Notification.requestPermission();
         if (perm !== 'granted'){ hint.textContent = 'Bez povolení upozornění posílat nejde.'; return; }
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(VAPID_PUBLIC) });
-        const j = sub.toJSON();
-        const { error } = await sb.from('push_subscriptions').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, member_id: me.id });
-        if (error) throw error;
+        lsSet('rk-push', 'on'); lsSet('rk-push-sync', null);
+        await subscribePush();
         on = true; hint.textContent = 'Hotovo — upozornění přijdou v 7:00 a v 19:00, když bude něco v kalendáři.';
       } else {
+        lsSet('rk-push', 'off'); lsSet('rk-push-sync', null); $('#push-ask').hidden = true;
         const sub = await currentSub();
         if (sub){ await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
         on = false; hint.textContent = 'Upozornění vypnuta.';
       }
-      sw.classList.toggle('on', on);
+      sw.classList.toggle('on', on); wSound.hidden = !on;
     } catch(e){ hint.textContent = 'Nepodařilo se to nastavit, zkuste to znovu.'; }
     finally { sw.disabled = false; }
   };
@@ -1998,7 +2041,7 @@ function openHelp(){
     ${sec('🔍','Hledání','Lupa nahoře. Najde události, jména lidí, jmeniny (např. „Lukáš“) i změny času („čas“).')}
     ${sec('🎂','Narozeniny a výročí','Když název obsahuje „narozeniny“, objeví se pole pro rok narození a kalendář pak ukazuje věk. Stejně tak u „výročí“ (např. Výročí svatby) zadáte rok, kdy to bylo, a kalendář ukáže, kolik let uplynulo.')}
     ${sec('🌸','Jmeniny, svátky, změna času','U každého dne vpravo drobně jmeniny. Státní svátky červeně, změna času tyrkysově.')}
-    ${sec('🔔','Upozornění','V nastavení zapnete přehled v 7:00 (co je dnes) a v 19:00 (co je zítra). Navíc v čase, kdy událost začíná, přijde připomínka ⏰ tomu, koho se týká (u „Celá rodina“ všem). Celodenní události připomíná ranní přehled.')}
+    ${sec('🔔','Upozornění','V nastavení zapnete přehled v 7:00 (co je dnes) a v 19:00 (co je zítra). Navíc v čase, kdy událost začíná, přijde připomínka ⏰ tomu, koho se týká (u „Celá rodina“ všem). Celodenní události připomíná ranní přehled. Zapnutá upozornění si aplikace sama obnovuje a v nastavení jde vypnout jen jejich zvuk.')}
     <div class="actions" style="margin-top:14px"><button class="btn ghost" id="h-back">Zpět</button><button class="btn" id="h-idea">💡 Mám nápad</button></div>`, s => {
     s.querySelector('#h-back').onclick = openSettings;
     s.querySelector('#h-idea').onclick = openIdeas;

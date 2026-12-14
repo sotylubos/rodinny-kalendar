@@ -1,8 +1,8 @@
 // Keeps the app shell available so it opens instantly from the home screen.
-const CACHE = 'rk-v47';
+const CACHE = 'rk-v48';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== 'rk-prefs').map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return; // Supabase & Google go straight to network
@@ -14,9 +14,9 @@ self.addEventListener('fetch', e => {
 
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data.json(); } catch (_) { d = { title: 'Šotendář', body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Šotendář', {
-    body: d.body || '', tag: d.tag, icon: 'icon.svg', data: { url: d.url || './' }
-  }));
+  e.waitUntil(caches.open('rk-prefs').then(c => c.match('silent')).catch(() => null).then(s => self.registration.showNotification(d.title || 'Šotendář', {
+    body: d.body || '', tag: d.tag, renotify: !!d.tag && !s, silent: !!s, icon: 'icon.svg', data: { url: d.url || './' }
+  })));
 });
 self.addEventListener('notificationclick', e => {
   e.notification.close();
