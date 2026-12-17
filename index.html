@@ -467,6 +467,21 @@ textarea.inp{height:84px;padding:12px 14px;resize:none}
 .tick .dots{display:flex;gap:2px;height:5px}
 .tick .dots i{width:5px;height:5px;border-radius:50%}
 .chip.clear{padding:0 10px;color:var(--muted)}
+/* náhled položky uprostřed s rozmazaným pozadím */
+.scrim.ql{background:rgba(255,255,255,.35);-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);transition:opacity .3s}
+.sheet.ql{left:50%;right:auto;top:50%;bottom:auto;width:min(560px,calc(100vw - 24px));max-height:84dvh;margin:0;border-radius:22px;padding:18px 18px 18px;box-shadow:0 24px 70px rgba(0,0,0,.25);transform:translate(-50%,-50%);transition:none;opacity:0;overscroll-behavior:contain}
+.sheet.ql.show{transform:translate(-50%,-50%);opacity:1}
+.sheet.ql .grab-zone{display:none}
+.ql-x{position:absolute;top:10px;right:10px;z-index:3;width:38px;height:38px;border-radius:12px;background:var(--card);box-shadow:var(--shadow);font-size:24px;line-height:1;color:var(--muted)}
+.sheet.ql>.detail-title,.sheet.ql>h3{padding-right:44px}
+#main .wr-d{display:none}
+.sheet .wr-d{padding:0}
+.sheet .wr-d .wc-o{margin-top:0}
+.sheet .pl{box-shadow:none;background:transparent;padding:0;margin:0;opacity:1}
+.sheet .pl .pl-h{padding-right:44px;min-height:38px}
+#main .pl{cursor:pointer}
+.qi-ph{display:block;width:100%;max-height:46dvh;object-fit:contain;border-radius:16px;background:var(--card);margin-bottom:12px}
+@media (prefers-color-scheme: dark){ .scrim.ql{background:rgba(10,12,18,.4)} }
 @media (min-width:700px){ main,.top,.search-top{max-width:680px;margin-left:auto;margin-right:auto} }
 </style>
 </head>
@@ -790,7 +805,7 @@ function renderWishes(){
     <div class="hint">Klepnutím na jméno se rozbalí přání, klepnutím na přání jeho podrobnosti. Když dáte „Koupím to já“, všichni uvidí, že je dárek zamluvený, aby se nekoupil dvakrát. Až dárek opravdu koupíte, klepněte na „Koupeno“ ✅. Když vaše přání koupil někdo, kdo v aplikaci není, klepněte u něj na „Koupil někdo jiný“. Společný dárek pro víc lidí (👥) – v úpravě u „Pro koho“ klepněte na víc jmen. Nápad na dárek pro někoho z rodiny se mu automaticky skryje (🤫) – v úpravě u „Kdo to uvidí“ si vyberete, kdo ho uvidí a kdo ne.</div></div>`;
   main.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { wOcc = b.dataset.o; renderWishes(); });
   main.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { const k = b.dataset.s; wOpen.has(k) ? wOpen.delete(k) : wOpen.add(k); saveWO(); renderWishes(); });
-  main.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { wDet = wDet === b.dataset.w ? null : b.dataset.w; renderWishes(); });
+  main.querySelectorAll('[data-w]').forEach(b => b.onclick = () => openWish(b.dataset.w));
   main.querySelectorAll('[data-add]').forEach(b => b.onclick = () => wishEditor(null, b.dataset.add));
   main.querySelectorAll('[data-pe]').forEach(b => b.onclick = () => personEditor(wPeople.find(p => p.id === b.dataset.pe)));
   $('#w-person').onclick = () => personEditor(null);
@@ -813,6 +828,22 @@ function renderWishes(){
     Object.assign(w, patch); renderWishes(); toast(mine ? 'Zamluvení zrušeno' : 'Zamluveno – všichni uvidí, že to kupujete vy');
     let q = sb.from('wishes').update(patch).eq('id', w.id); if (!mine) q = q.is('reserved_by', null);
     const r = await q; if (r.error) toast('Uložení se nepovedlo'); loadWishes(); });
+  wishFill();
+}
+/* podrobnosti přání se vykreslí v seznamu (skryté) a přesunou se do okna i se svými tlačítky */
+function wishFill(){
+  if (!QL || !QL.wish || QL.wish !== wDet) return;
+  const slot = $('#sheet').querySelector('#ql-slot'); if (!slot) return;
+  const d = $('#main').querySelector('.wr.open .wr-d');
+  if (d) slot.replaceChildren(d); else if (!wishes.some(w => wDet.endsWith('|' + w.id))) closeSheet();
+}
+function openWish(did){
+  const w = wishes.find(x => did.endsWith('|' + x.id)); if (!w) return;
+  wDet = did;
+  const q = { wish: did, find: () => [...document.querySelectorAll('#main [data-w]')].find(x => x.dataset.w === did) || null,
+    onClose: () => { if (wDet === did){ wDet = null; if (view === 'wish') renderWishes(); } } };
+  openSheet(`<h3>${esc(w.text)}</h3><div id="ql-slot"></div>`, null, q);
+  renderWishes();
 }
 function personEditor(p){
   const COLS = ['#8a8f98','#c0392b','#d35400','#b7950b','#27ae60','#16a085','#2980b9','#8e44ad','#c2185b','#6d4c41'];
@@ -878,7 +909,24 @@ function wishEditor(w, key){
   });
 }
 /* ================= ankety ================= */
-let polls = [], pAns = [], pDraft = {};
+let polls = [], pAns = [], pDraft = {}, pDet = null;
+/* otevřená anketa se i se svými tlačítky přesune do okna, v seznamu po ní zůstane místo */
+function pollFill(){
+  if (!QL || !QL.poll || QL.poll !== pDet) return;
+  const slot = $('#sheet').querySelector('#ql-slot'); if (!slot) return;
+  const c = [...$('#main').querySelectorAll('.pl[data-id]')].find(x => x.dataset.id === String(pDet));
+  if (!c){ closeSheet(); return; }
+  const ph = document.createElement('div'); ph.dataset.ph = pDet; ph.style.height = (c.offsetHeight + 12) + 'px';
+  c.replaceWith(ph); slot.replaceChildren(c);
+  c.querySelectorAll('.pa-in').forEach(t => t.dispatchEvent(new Event('input')));
+}
+function openPoll(id){
+  pDet = id;
+  const q = { poll: id, find: () => [...document.querySelectorAll('#main [data-ph], #main .pl[data-id]')].find(x => (x.dataset.ph || x.dataset.id) === String(id)) || null,
+    onClose: () => { if (pDet === id){ pDet = null; if (view === 'poll') renderPolls(); } } };
+  openSheet(`<div id="ql-slot"></div>`, null, q);
+  renderPolls();
+}
 async function loadPolls(){
   const a = await sb.from('polls').select('*').order('created_at', { ascending: false }).limit(60); if (a.error || !a.data) return;
   const ids = a.data.map(p => p.id); let ans = [];
@@ -899,7 +947,7 @@ function renderPolls(){
     const d = pDraft[p.id] || '';
     const form = closed ? '' : `<div class="pl-me">${yn ? `<div class="pl-yn"><button data-v="ano" data-p="${p.id}" class="${mine && mine.vote === 'ano' ? 'on ano' : ''}">👍 Ano</button><button data-v="ne" data-p="${p.id}" class="${mine && mine.vote === 'ne' ? 'on ne' : ''}">👎 Ne</button></div>` : ''}
       <div class="pl-txt"><textarea class="inp pa-in" data-p="${p.id}" maxlength="1000" rows="1" placeholder="${mine && mine.comment ? 'Napsat jinou odpověď…' : yn ? 'Nebo napište svými slovy…' : 'Napište svou odpověď…'}">${esc(d)}</textarea><button class="btn pa-send" data-send="${p.id}" aria-label="Odeslat">➤</button></div></div>`;
-    return `<div class="pl ${closed ? 'closed' : ''}"><div class="pl-h"><i style="background:${au ? au.color : 'var(--muted)'}">${esc(au ? au.name[0] : '?')}</i><span>${esc(au ? au.name : 'Někdo')} se ptá · ${pAgo(p.created_at)}${(p.hidden_from || []).length ? ' · 🤫' : ''}${closed ? ' · <b>ukončeno</b>' : ''}</span>${p.created_by === me.id ? `<button class="pl-m" data-pm="${p.id}" aria-label="Možnosti">⋯</button>` : ''}</div>
+    return `<div class="pl ${closed ? 'closed' : ''}" data-id="${p.id}"><div class="pl-h"><i style="background:${au ? au.color : 'var(--muted)'}">${esc(au ? au.name[0] : '?')}</i><span>${esc(au ? au.name : 'Někdo')} se ptá · ${pAgo(p.created_at)}${(p.hidden_from || []).length ? ' · 🤫' : ''}${closed ? ' · <b>ukončeno</b>' : ''}</span>${p.created_by === me.id ? `<button class="pl-m" data-pm="${p.id}" aria-label="Možnosti">⋯</button>` : ''}</div>
       <div class="pl-q">${esc(p.question)}</div>
       ${yn ? `<div class="pl-sum"><span>👍 Ano <b>${ny}</b></span><span>👎 Ne <b>${nn}</b></span></div>${bar}` : ''}
       ${list ? `<div class="pl-as">${list}</div>` : ''}
@@ -915,13 +963,15 @@ function renderPolls(){
   main.querySelectorAll('.pa-in').forEach(t => { const fit = () => { t.style.height = 'auto'; t.style.height = Math.min(160, Math.max(46, t.scrollHeight + 2)) + 'px'; }; fit(); t.oninput = () => { pDraft[t.dataset.p] = t.value; fit(); }; t.onblur = () => setTimeout(() => { if (view === 'poll' && !document.activeElement?.matches?.('.pa-in')) renderPolls(); }, 300); });
   main.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { const id = b.dataset.p, mine = pAns.find(a => a.poll_id === id && a.member_id === me.id);
     const vote = mine && mine.vote === b.dataset.v ? null : b.dataset.v; pollSave(id, { vote }); });
-  main.querySelectorAll('[data-send]').forEach(b => b.onclick = () => { const id = b.dataset.send, t = main.querySelector(`.pa-in[data-p="${id}"]`); const c = (t.value || '').trim().slice(0, 1000);
+  main.querySelectorAll('[data-send]').forEach(b => b.onclick = () => { const id = b.dataset.send, t = document.querySelector(`.pa-in[data-p="${id}"]`); const c = (t.value || '').trim().slice(0, 1000);
     const mine = pAns.find(a => a.poll_id === id && a.member_id === me.id);
     if (!c){ if (mine && mine.comment && confirm('Smazat vaši napsanou odpověď?')) pollSave(id, { comment: null }); else if (!mine || !mine.comment) toast('Napište odpověď'); return; }
     pollSave(id, { comment: c }, true); });
-  main.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { const id = b.dataset.ed, mine = pAns.find(a => a.poll_id === id && a.member_id === me.id), t = main.querySelector(`.pa-in[data-p="${id}"]`); if (!t || !mine) return;
+  main.querySelectorAll('[data-ed]').forEach(b => b.onclick = () => { const id = b.dataset.ed, mine = pAns.find(a => a.poll_id === id && a.member_id === me.id), t = document.querySelector(`.pa-in[data-p="${id}"]`); if (!t || !mine) return;
     t.value = mine.comment || ''; pDraft[id] = t.value; t.dispatchEvent(new Event('input')); t.focus(); });
   main.querySelectorAll('[data-pm]').forEach(b => b.onclick = () => pollMenu(polls.find(p => p.id === b.dataset.pm)));
+  main.querySelectorAll('.pl[data-id]').forEach(c => c.addEventListener('click', e => { if (!c.closest('#main') || e.target.closest('button, textarea, input, a')) return; openPoll(c.dataset.id); }));
+  pollFill();
 }
 async function pollSave(id, patch, isText){
   const mine = pAns.find(a => a.poll_id === id && a.member_id === me.id);
@@ -1068,7 +1118,7 @@ function shopEditor(o){
     <div class="field"><span>Oddělení v obchodě</span><div class="se-cats">${SHOP_SEQ.map(i => `<button data-c="${i}" class="${i === cat ? 'on' : ''}">${SHOP_CATS[i][0]} ${SHOP_CATS[i][1]}</button>`).join('')}<button data-c="-1" class="${cat === -1 ? 'on' : ''}">🛍️ Ostatní</button></div></div>
     ${o.withQty ? `<div class="field"><span>Množství <small style="font-weight:600">(nepovinné)</small></span><div class="se-q"><input class="inp" id="se-qn" inputmode="decimal" autocomplete="off" placeholder="Kolik" value="${o.qty != null && +o.qty > 0 ? esc(String(+o.qty).replace('.', ',')) : ''}" maxlength="8"><div class="se-cats" id="se-un">${UNITS.map(u => `<button type="button" data-u="${u}" class="${u === unit ? 'on' : ''}">${u}</button>`).join('')}</div></div></div>` : ''}
     <div class="actions" style="margin-top:18px"><button class="btn ghost" id="se-x">Zrušit</button><button class="btn" id="se-ok">Uložit</button></div>${o.onDelete ? '<button class="btn ghost" id="se-rm" style="width:100%;margin-top:10px;color:var(--danger)">🗑️ Odebrat ze seznamu</button>' : ''}`, sh => {
-    const rm = sh.querySelector('#se-rm'); if (rm) rm.onclick = () => { closeSheet(); o.onDelete(); };
+    const rm = sh.querySelector('#se-rm'); if (rm) rm.onclick = () => { if (!confirm('Odebrat „' + o.text + '“ ze seznamu?')) return; closeSheet(); o.onDelete(); };
     const ph = sh.querySelector('#se-ph');
     const clr = () => { ph.querySelectorAll('img').forEach(i => i.remove()); [...ph.childNodes].filter(n => n.nodeType === 3).forEach(n => n.remove()); };
     const pick = inp => inp.onchange = () => { const f = inp.files && inp.files[0]; if (!f) return; file = f; drop = false; clr(); ph.insertAdjacentHTML('afterbegin', `<img src="${URL.createObjectURL(f)}" alt="">`); };
@@ -1103,7 +1153,22 @@ async function saveKnown(k, v, cat){
     const r = await sb.from('shopping_known').update({ text: v, cat }).eq('name', k.name); if (r.error) throw r.error;
   }
 }
-function showPhoto(text){ const u = photoOf(text); if (!u) return; openSheet(`<h3>${esc(text)}</h3><img src="${u}" alt="" style="width:100%;border-radius:16px;display:block">`); }
+function openShopItem(it){
+  const id = it.id, find = () => [...document.querySelectorAll('#sh-list .si')].find(x => x.dataset.id === String(id)) || null;
+  const u = photoOf(it.text), c = scat(it), m = memberOf(it.added_by);
+  openSheet(`<h3>${esc(it.text)}</h3>${u ? `<img class="qi-ph" src="${u}" alt="">` : ''}
+    ${fmtQty(it) ? `<div class="detail-row">⚖️<span>${esc(fmtQty(it))}</span></div>` : ''}
+    <div class="detail-row"><span>${c == null ? '🛍️ Ostatní' : SHOP_CATS[c][0] + ' ' + esc(SHOP_CATS[c][1])}</span></div>
+    ${m ? `<div class="detail-row">${IC.user}<span>Přidal(a): ${esc(m.name)}</span></div>` : ''}
+    <button class="btn" id="qi-done" style="width:100%;margin-top:16px">${it.done ? '↩︎ Vrátit do seznamu' : '✓ Mám v košíku'}</button>
+    <div class="actions" style="margin-top:10px"><button class="btn ghost" id="qi-edit">Upravit</button><button class="btn ghost" id="qi-del" style="color:var(--danger)">Smazat</button></div>`, s => {
+    s.querySelector('#qi-done').onclick = () => { const r = find(); closeSheet(); r && r.querySelector('.si-chk').click(); };
+    s.querySelector('#qi-edit').onclick = () => { const r = find(); if (r) r.querySelector('.si-ed').click(); else closeSheet(); };
+    s.querySelector('#qi-del').onclick = async () => { if (!confirm('Smazat „' + it.text + '“ ze seznamu?')) return; closeSheet();
+      shop = shop.filter(x => x.id !== id); renderShopList(); shopBadge(); drawHistory();
+      const r = await sb.from('shopping_items').delete().eq('id', id); if (r.error){ toast('Smazání se nepovedlo'); loadShop(); } };
+  }, { find });
+}
 function catFor(t){ const k = known.find(x => x.name === knownKey(t)); return k && k.cat != null ? k.cat : catOf(t); }
 const UNITS = ['ks', 'g', 'kg', 'ml', 'l'];
 const fmtQty = x => x.qty != null && +x.qty > 0 ? String(+x.qty).replace('.', ',') + ' ' + (x.unit || 'ks') : '';
@@ -1175,7 +1240,7 @@ function renderShop(){
     <div class="sug" id="sh-sug"></div>
     <button class="sh-hist" id="sh-hist">▸ 📋 Dříve kupované</button>
     <div id="sh-histp" hidden></div>
-    <div class="hint" id="sh-hint">Víc věcí najednou oddělte čárkou nebo slovem „a“. Množství připište za nebo před název, např. „jablka 2 kg“, „3 rohlíky“ nebo „mléko 6 l“, případně nastavte tužkou ✏️. Seznam se sám řadí podle regálů v obchodě. Klepnutím věc odškrtnete, tužkou ✏️ opravíte, přidáte fotku nebo věc odeberete, za ⋮⋮ přesunete.</div>
+    <div class="hint" id="sh-hint">Víc věcí najednou oddělte čárkou nebo slovem „a“. Množství připište za nebo před název, např. „jablka 2 kg“, „3 rohlíky“ nebo „mléko 6 l“, případně nastavte tužkou ✏️. Seznam se sám řadí podle regálů v obchodě. Čtverečkem věc odškrtnete, klepnutím na ni se otevře uprostřed, tužkou ✏️ opravíte, přidáte fotku nebo věc odeberete, za ⋮⋮ přesunete.</div>
     <div id="sh-list"></div>
     <button class="sh-cfg" id="sh-cfg">⚙️ Upravit oddělení obchodu</button></div>`;
   const inp = $('#sh-inp');
@@ -1211,7 +1276,6 @@ function renderShopList(){
     (done.length ? `<div class="shop-dh"><span>V košíku · ${done.length}</span><button id="sh-clear">Smazat nakoupené</button></div>` + done.map(row).join('') : '');
   box.querySelectorAll('.si').forEach(el => el.onclick = async ev => {
     const id = el.dataset.id; if (id.startsWith('tmp') || el.classList.contains('editing') || ev.target.closest('.si-grip')) return;
-    if (ev.target.closest('.si-ph:not(.si-pe)') || ev.target.closest('.si-t')){ const it = shop.find(x => x.id === id); if (it) showPhoto(it.text); return; }
     if (ev.target.closest('.si-ed') || ev.target.closest('.si-pe')){ const it = shop.find(x => x.id === id); if (!it) return;
       shopEditor({ title: 'Upravit položku', text: it.text, cat: scat(it), withQty: true, qty: it.qty, unit: it.unit, onSave: async (v, c, q, u) => {
         const k = known.find(x => x.name === knownKey(it.text)); if (k && c !== (k.cat ?? null) && knownKey(v) === k.name) k.cat = c;
@@ -1221,8 +1285,8 @@ function renderShopList(){
         onDelete: async () => { shop = shop.filter(x => x.id !== id); renderShopList(); shopBadge(); drawHistory(); await sb.from('shopping_items').delete().eq('id', id); } });
       return; }
     if (ev.target.closest('.si-x')){ shop = shop.filter(x => x.id !== id); renderShopList(); shopBadge(); await sb.from('shopping_items').delete().eq('id', id); return; }
-    if (!ev.target.closest('.si-chk')) return;
     const it = shop.find(x => x.id === id); if (!it) return;
+    if (!ev.target.closest('.si-chk')){ openShopItem(it); return; }
     it.done = !it.done; it.done_at = it.done ? new Date().toISOString() : null; it.done_by = it.done ? me.id : null;
     try { navigator.vibrate && navigator.vibrate(8); } catch(_){}
     renderShopList(); shopBadge();
@@ -1257,7 +1321,7 @@ function renderShopList(){
       const r = await sb.from('shopping_items').update({ pos: it.pos, cat: it.cat }).eq('id', it.id); if (r.error) toast('Přesun se nepovedl');
     };
   });
-  const cl = $('#sh-clear'); if (cl) cl.onclick = async () => { const ids = shop.filter(x => x.done).map(x => x.id); shop = shop.filter(x => !x.done); renderShopList(); await sb.from('shopping_items').delete().in('id', ids); toast('Nakoupené smazáno'); };
+  const cl = $('#sh-clear'); if (cl) cl.onclick = async () => { if (!confirm('Smazat všechny nakoupené položky?')) return; const ids = shop.filter(x => x.done).map(x => x.id); shop = shop.filter(x => !x.done); renderShopList(); await sb.from('shopping_items').delete().in('id', ids); toast('Nakoupené smazáno'); };
 }
 sb.auth.onAuthStateChange((evt) => { if (evt==='SIGNED_IN' && !booted) boot(); });
 
@@ -1391,23 +1455,52 @@ document.addEventListener('click', e => {
 });
 
 /* ================= sheets ================= */
-function openSheet(html, onOpen){
-  const s=$('#sheet'), sc=$('#scrim');
+let QL = null, sheetSeq = 0;
+const calm = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch(_){ return false; } };
+function qlFrom(s, el){
+  if (!el || !el.isConnected) return 'translate(-50%,-50%) scale(.92)';
+  const r = el.getBoundingClientRect(); if (!r.width) return 'translate(-50%,-50%) scale(.92)';
+  const w = s.offsetWidth, h = s.offsetHeight, vw = document.documentElement.clientWidth, vh = s.offsetTop * 2 || innerHeight;
+  return `translate(-50%,-50%) translate(${r.left + r.width/2 - vw/2}px,${r.top + r.height/2 - vh/2}px) scale(${r.width/w},${Math.max(.05, r.height/h)})`;
+}
+/* q = { find, onClose }: okno se otevře uprostřed a vyletí z položky, kterou vrací find() */
+function openSheet(html, onOpen, q){
+  const s=$('#sheet'), sc=$('#scrim'), prev = QL, was = s.classList.contains('show');
+  const origin = q && q.find ? q.find() : null;
+  sheetSeq++; QL = q || null;
+  if (prev && prev !== q && prev.onClose) prev.onClose();
+  s.getAnimations().forEach(a => a.cancel());
+  s.style.transition = 'none';
+  s.classList.toggle('ql', !!q); sc.classList.toggle('ql', !!q);
+  if (!q && prev) s.classList.remove('show');
+  void s.offsetHeight; s.style.transition = '';
   s.style.transform = ''; s.scrollTop = 0;
-  s.innerHTML = `<div class="grab-zone" aria-label="Zavřít"><div class="grab"></div></div>` + html;
-  sc.classList.remove('hidden'); requestAnimationFrame(()=>{ sc.classList.add('show'); s.classList.add('show'); });
+  s.innerHTML = `<div class="grab-zone" aria-label="Zavřít"><div class="grab"></div></div>` + (q ? '<button class="ql-x" aria-label="Zavřít">×</button>' : '') + html;
+  sc.classList.remove('hidden');
+  const seq = sheetSeq;
+  requestAnimationFrame(()=>{ if (seq !== sheetSeq) return; sc.classList.add('show'); s.classList.add('show'); });
   onOpen && onOpen(s);
+  if (q && !(was && prev) && !calm()) s.animate([{ transform: qlFrom(s, origin), opacity: .4 }, { transform: 'translate(-50%,-50%)', opacity: 1 }], { duration: 480, easing: 'cubic-bezier(.2,.85,.25,1)' });
 }
 function closeSheet(){
-  const s=$('#sheet'), sc=$('#scrim'); s.classList.remove('show'); sc.classList.remove('show');
-  stopVoice(); setTimeout(()=>{ sc.classList.add('hidden'); s.innerHTML=''; }, 250);
+  const s=$('#sheet'), sc=$('#scrim'), q = QL, seq = ++sheetSeq; QL = null;
+  if (q && !calm()) s.animate([{ transform: 'translate(-50%,-50%)', opacity: 1 }, { transform: qlFrom(s, q.find && q.find()), opacity: 0 }], { duration: 340, easing: 'cubic-bezier(.5,0,.75,0)', fill: 'forwards' });
+  s.classList.remove('show'); sc.classList.remove('show');
+  stopVoice();
+  setTimeout(()=>{
+    if (seq !== sheetSeq) return;
+    sc.classList.add('hidden'); sc.classList.remove('ql'); s.innerHTML='';
+    s.style.transition = 'none'; s.classList.remove('ql'); s.getAnimations().forEach(a => a.cancel()); void s.offsetHeight; s.style.transition = '';
+    if (q && q.onClose) q.onClose();
+  }, q ? 350 : 250);
 }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && QL) closeSheet(); });
 $('#scrim').onclick = closeSheet;
 (function sheetDrag(){
   const s = $('#sheet'); let y0 = 0, dy = 0, t0 = 0, on = false, grab = false, live = false;
-  s.addEventListener('click', e => { if (e.target.closest('.grab-zone')) closeSheet(); });
+  s.addEventListener('click', e => { if (e.target.closest('.grab-zone, .ql-x')) closeSheet(); });
   s.addEventListener('touchstart', e => {
-    if (!s.classList.contains('show') || e.touches.length > 1) return;
+    if (!s.classList.contains('show') || QL || e.touches.length > 1) return;
     grab = !!e.target.closest('.grab-zone');
     if (!grab && (s.scrollTop > 0 || e.target.closest('input,textarea,select,.swatches'))) { on = false; return; }
     y0 = e.touches[0].clientY; t0 = performance.now(); dy = 0; on = true; live = false;
@@ -1452,8 +1545,9 @@ function openDetail(e){
       sb.functions.invoke('invite', { body: { event_id: m.id, kind: g ? 'join' : 'decline' } }).catch(()=>{});
       await loadEvents(); closeSheet(); toast(g ? 'Jdeš taky 👍' : 'Dobře, dám vědět, že nejdeš'); };
     s.querySelectorAll('[data-rsvp]').forEach(b => b.onclick = () => answer(b.dataset.rsvp === '1', b));
-  });
+  }, evQL(e));
 }
+function evQL(e){ return QL && QL.ev === e.id ? QL : { ev: e.id, find: () => [...document.querySelectorAll('.ev[data-id]')].find(x => x.dataset.id === String(e.id) && x.offsetParent) || null }; }
 function rsvpBlock(e){
   const m = master(e), go = m.going || [], no = m.declined || [], host = m.inviter;
   const rows = members.map(x => {
@@ -1481,7 +1575,7 @@ function confirmDelete(e){
     s.querySelector('#x-no').onclick = () => openDetail(e);
     s.querySelector('#x-one').onclick = async () => done(rec ? await sb.from('events').update({ exdates: [...(m.exdates||[]), k] }).eq('id', m.id) : await sb.from('events').delete().eq('id', m.id));
     const f = s.querySelector('#x-fut'); if (f) f.onclick = async () => done(k <= evStartKey(m) ? await sb.from('events').delete().eq('id', m.id) : await sb.from('events').update({ rrule_until: addDays(k,-1) }).eq('id', m.id));
-  });
+  }, evQL(e));
 }
 
 
