@@ -103,6 +103,17 @@ input,select,textarea{font:inherit;color:var(--ink)}
 .p-cols button.on{outline:3px solid var(--ink);outline-offset:2px}
 #w-vis button.off{opacity:.5;text-decoration:line-through}
 .w-sec{margin-top:6px;font-weight:700;color:var(--muted);font-size:14px}
+.wg{display:flex;align-items:center;gap:6px;margin-top:10px}
+.wg span{flex:1;min-width:0;font-size:13px;font-weight:800;color:var(--muted);line-height:1.25}
+.wg button{flex:none;height:40px;padding:0 10px;border-radius:12px;background:var(--bg);font-size:13px;font-weight:800;white-space:nowrap}
+.kp-q{width:100%;height:42px;margin:0 0 6px}
+.kp-y>button{display:flex;width:100%;gap:8px;padding:10px 4px;font-weight:800;text-align:left;border-top:1px solid var(--line)}
+.kp-y>button b{flex:1}
+.kp-b{overflow:hidden;transform-origin:50% 0}
+.kp-p{margin:6px 4px 2px;font-size:13px;font-weight:800;color:var(--muted)}
+.kp-i{display:flex;gap:8px;width:100%;padding:8px 4px;text-align:left;align-items:center}
+.kp-i b{flex:1;min-width:0;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kp-i small{flex:none;color:var(--muted);font-weight:700}
 .polls{padding-bottom:40px}
 .pl-new{width:100%;margin:2px 0 14px;height:48px}
 .pl{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow);padding:14px;margin-bottom:12px}
@@ -784,8 +795,56 @@ function wHost(l){ try { return new URL(l).hostname.replace(/^www\./, ''); } cat
 function wKey(w){ return w.person_id ? 'p:' + w.person_id : 'm:' + w.member_id; }
 function wKeys(w){ return [wKey(w), ...(w.also_for || []).filter(k => k !== wKey(w) && wWho(k))]; }
 function wWho(k){ const [t, id] = k.split(':'); const x = t === 'p' ? wPeople.find(p => p.id === id) : memberOf(id); return x ? { name: x.name, color: x.color } : null; }
+/* archiv „Koupeno v roce …“ */
+let kpQ = '';
+const kpShut = new Set();
+const kpNorm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function giveYear(o){ const d = new Date(); return o === 'vanoce' && d.getMonth() < 2 ? d.getFullYear() - 1 : d.getFullYear(); } /* v lednu a únoru patří Vánoce ještě k loňsku */
+function whoBought(w){ const m = w.reserved_by ? memberOf(w.reserved_by) : null; return m ? m.name : w.bought_other ? 'někdo jiný' : ''; }
+const wNames = w => wKeys(w).map(k => (wWho(k) || {}).name).filter(Boolean).join(', ');
+async function saveGiven(w, patch, msg){
+  const prev = {}; Object.keys(patch).forEach(k => prev[k] = w[k]);
+  Object.assign(w, patch); renderWishes(); toast(msg);
+  const r = await sb.from('wishes').update(patch).eq('id', w.id); if (r.error){ Object.assign(w, prev); renderWishes(); toast('Uložení se nepovedlo'); }
+  loadWishes();
+}
+function kpHtml(){
+  const q = kpNorm(kpQ).trim();
+  const list = wishes.filter(w => w.given_year && (wOcc === 'all' || w.given_occasion === wOcc) && (!q || kpNorm([w.text, w.note, wNames(w), whoBought(w), w.given_year, OCC[w.given_occasion]].join(' ')).includes(q)));
+  if (!list.length) return `<div class="free">${q ? 'Nic jsme nenašli.' : 'Zatím tu nic není.'}</div>`;
+  return [...new Set(list.map(w => w.given_year))].sort((a, b) => b - a).map(y => { const ys = list.filter(w => w.given_year === y), shut = !q && kpShut.has(y);
+    return `<div class="kp-y"><button data-y="${y}" aria-expanded="${!shut}"><b>Koupeno v roce ${y}</b><small>${ys.length}</small><span class="wh-a">${shut ? '›' : '▾'}</span></button>` + (shut ? '' : '<div class="kp-b">' +
+      [...new Set(ys.map(wNames))].sort((a, b) => a.localeCompare(b, 'cs')).map(n => `<div class="kp-p">Pro: ${esc(n || '?')}</div>` + ys.filter(w => wNames(w) === n).map(w => `<button class="kp-i" data-g="${w.id}"><span>${w.given_occasion === 'vanoce' ? '🎄' : '🎂'}</span><b>${esc(w.text)}</b><small>${esc(whoBought(w))}</small></button>`).join('')).join('') + '</div>') + '</div>'; }).join('');
+}
+function kpWire(box){
+  box.querySelectorAll('[data-g]').forEach(b => b.onclick = () => openGiven(b.dataset.g));
+  box.querySelectorAll('[data-y]').forEach(b => b.onclick = () => { const y = +b.dataset.y, body = b.nextElementSibling;
+    const done = () => { kpShut.has(y) ? kpShut.delete(y) : kpShut.add(y); box.innerHTML = kpHtml(); kpWire(box);
+      const nb = box.querySelector(`[data-y="${y}"]`); if (nb && nb.nextElementSibling && !calm()) genie(nb.nextElementSibling, true); };
+    if (body && !calm()) genie(body, false).onfinish = done; else done(); });
+}
+function genie(el, open){
+  const h = el.scrollHeight;
+  const f = [{ height: '0px', opacity: 0, clipPath: 'polygon(47% 0,53% 0,50.5% 100%,49.5% 100%)', transform: 'scaleX(.55) translateY(-6px)' },
+    { opacity: .85, clipPath: 'polygon(22% 0,78% 0,62% 100%,38% 100%)', transform: 'scaleX(.85) translateY(-2px)', offset: .45 },
+    { height: h + 'px', opacity: 1, clipPath: 'polygon(0 0,100% 0,100% 100%,0 100%)', transform: 'none' }];
+  return el.animate(open ? f : f.slice().reverse().map((k, i) => i === 1 ? { ...k, offset: .55 } : k), { duration: open ? 750 : 550, easing: 'cubic-bezier(.22,.8,.24,1)', fill: open ? 'none' : 'forwards' });
+}
+function openGiven(id){
+  const w = wishes.find(x => x.id === id); if (!w) return;
+  const when = w.bought_at ? new Date(w.bought_at).toLocaleDateString('cs-CZ') : '';
+  const q = { find: () => document.querySelector(`#main [data-g="${id}"]`) };
+  openSheet(`<h3>${esc(w.text)}</h3><div class="w-sec">${w.given_occasion === 'vanoce' ? '🎄 Vánoce' : '🎂 Narozeniny'} ${w.given_year}</div><div class="w-sec">🎁 Pro: ${esc(wNames(w))}</div>
+    ${whoBought(w) ? `<div class="w-sec">🛍️ Koupil(a): ${esc(whoBought(w))}${when ? ' · ' + when : ''}</div>` : ''}${(w.hidden_from || []).length ? `<div class="w-sec">🤫 Neuvidí: ${w.hidden_from.map(i => esc((memberOf(i) || {}).name || '')).filter(Boolean).join(', ')}</div>` : ''}${w.note ? `<div class="wc-n">${esc(w.note)}</div>` : ''}
+    ${w.link && /^https?:\/\//i.test(w.link) ? `<a class="wc-l" href="${esc(w.link)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(wHost(w.link))} ↗</a>` : ''}
+    <div class="wb-a"><button class="btn ghost" id="g-back">↩️ Vrátit do přání</button><button class="btn ghost" id="g-ed">✏️ Upravit</button></div>`, sh => {
+    sh.querySelector('#g-back').onclick = () => { closeSheet(); saveGiven(w, { given_year: null, given_occasion: null }, 'Vráceno do přání'); };
+    sh.querySelector('#g-ed').onclick = () => wishEditor(w);
+  }, q);
+}
 function renderWishes(){
   const main = $('#main');
+  const kpFocus = document.activeElement && document.activeElement.id === 'kp-q';
   const ok = w => wOcc === 'all' || w.occasion === wOcc || w.occasion === 'kdykoli';
   const OI = { vanoce: '🎄', narozeniny: '🎂', kdykoli: '✨' };
   const secs = [['m:' + me.id, me.name, me.color, true], ...members.filter(m => m.id !== me.id).map(m => ['m:' + m.id, m.name, m.color, false]), ...wPeople.map(p => ['p:' + p.id, p.name, p.color, false])];
@@ -794,15 +853,18 @@ function renderWishes(){
     const res = w.bought_other ? (own ? `<button class="wc-r mine done" data-o2="${w.id}">✅ Koupil někdo jiný · klepnutím zrušíte</button>` : `<span class="wc-r lock done">✅ Koupeno – koupil někdo jiný</span>`) : !w.reserved_by ? (own ? `<button class="wc-r bought-b" data-o2="${w.id}">🎁 Koupil někdo jiný</button>` : `<button class="wc-r" data-r="${w.id}">🎁 Koupím to já</button><button class="wc-r bought-b" data-b="${w.id}">✅ Už jsem to koupil(a)</button>`) : w.reserved_by === me.id ? (w.bought_at ? `<button class="wc-r mine done" data-b="${w.id}">✅ Koupeno ${bt} · klepnutím zrušíte</button>` : `<button class="wc-r mine" data-r="${w.id}">✓ Kupuji já · klepnutím zrušíte</button><button class="wc-r bought-b" data-b="${w.id}">✅ Koupeno</button>`) : `<span class="wc-r lock ${w.bought_at ? 'done' : ''}">${w.bought_at ? '✅ Koupeno – koupil(a) ' : '🔒 Koupí '}${esc(rb ? rb.name : 'někdo')}</span>`;
     return `<div class="wr ${op ? 'open' : ''}"><button class="wr-h" data-w="${did}"><span class="wr-o">${OI[w.occasion] || ''}</span><b>${esc(w.text)}</b>${multi ? '<span class="wr-x" title="Společný dárek">👥</span>' : ''}${w.link ? '<span class="wr-x">🔗</span>' : ''}${(w.hidden_from || []).length ? '<span class="wr-x" title="Tajné">🤫</span>' : ''}${w.bought_other ? '<span class="wr-lk" style="background:var(--muted)">✅ 🎁</span>' : ''}${w.reserved_by ? `<span class="wr-lk" style="background:${rb ? rb.color : 'var(--muted)'}">${w.bought_at ? '✅' : '🔒'} ${esc(rb ? rb.name[0] : '?')}</span>` : ''}${canEd ? `<span class="wr-pe" data-e="${w.id}" role="button" aria-label="Upravit">✏️</span>` : ''}<span class="wr-a">${op ? '▾' : '›'}</span></button>` +
       (op ? `<div class="wr-d"><span class="wc-o">${OCC[w.occasion] || ''}</span>${multi ? `<div class="w-sec">👥 Společný dárek pro: ${ks.map(k => { const x = wWho(k); return x ? `<span class="w-mp" style="background:${x.color}">${esc(x.name)}</span>` : ''; }).join(' ')}</div>` : ''}${(w.hidden_from || []).length ? `<div class="w-sec">🤫 Neuvidí: ${w.hidden_from.map(id => { const m = memberOf(id); return m ? esc(m.name) : ''; }).filter(Boolean).join(', ')}</div>` : ''}${w.note ? `<div class="wc-n">${esc(w.note)}</div>` : ''}
-        ${w.link && /^https?:\/\//i.test(w.link) ? `<a class="wc-l" href="${esc(w.link)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(wHost(w.link))} ↗</a>` : ''}${res}
+        ${w.link && /^https?:\/\//i.test(w.link) ? `<a class="wc-l" href="${esc(w.link)}" target="_blank" rel="noopener noreferrer">🔗 ${esc(wHost(w.link))} ↗</a>` : ''}${res}${w.reserved_by || w.bought_other ? `<div class="wg"><span>Uložit do „Koupeno v roce ${giveYear(w.occasion)}“</span>${(w.occasion === 'narozeniny' ? ['narozeniny'] : w.occasion === 'vanoce' ? ['vanoce'] : ['vanoce', 'narozeniny']).map(o => `<button data-s2="${w.id}" data-to="${o}">${OCC[o]}</button>`).join('')}</div>` : ''}
         ${canEd ? `<button class="wr-e" data-e="${w.id}">✏️ Upravit přání</button>` : ''}</div>` : '') + '</div>'; };
   main.innerHTML = `<div class="wish"><div class="who w-occ">${[['all','Vše'],['vanoce','🎄 Vánoce'],['narozeniny','🎂 Narozeniny']].map(([k,t]) => `<button data-o="${k}" class="${wOcc === k ? 'on' : ''}">${t}</button>`).join('')}</div>` +
-    secs.map(([k, name, color, own]) => { const list = wishes.filter(w => wKeys(w).includes(k) && ok(w)), op = wOpen.has(k), nr = list.filter(w => w.reserved_by || w.bought_other).length, isP = k[0] === 'p';
+    secs.map(([k, name, color, own]) => { const list = wishes.filter(w => !w.given_year && wKeys(w).includes(k) && ok(w)), op = wOpen.has(k), nr = list.filter(w => w.reserved_by || w.bought_other).length, isP = k[0] === 'p';
       return `<section class="wsec ${op ? 'open' : ''}"><button class="wh" data-s="${k}"><i style="background:${color}">${esc(name[0])}</i><span class="wh-n">${own ? 'Moje přání' : esc(name)}</span><small>${list.length || ''}</small>${nr ? `<span class="wh-r">🔒 ${nr}</span>` : ''}<span class="wh-a">${op ? '▾' : '›'}</span></button>` +
         (op ? `<div class="wb">${list.map(w => row(w, k)).join('') || `<div class="free">${own ? 'Zatím tu nic nemáte.' : isP ? 'Zatím žádný nápad na dárek.' : 'Zatím tu nic není.'}</div>`}
           <div class="wb-a"><button class="btn ghost" data-add="${k}">+ ${isP ? 'Přidat nápad na dárek' : 'Přidat přání'}</button>${isP ? `<button class="btn ghost wb-p" data-pe="${k.slice(2)}" aria-label="Upravit">✏️</button>` : ''}</div></div>` : '') + '</section>'; }).join('') +
+    (() => { const k = 'kp', op = wOpen.has(k), n = wishes.filter(w => w.given_year).length;
+      return `<section class="wsec ${op ? 'open' : ''}"><button class="wh" data-s="${k}"><i style="background:#6d4c41">📦</i><span class="wh-n">Koupeno</span><small>${n || ''}</small><span class="wh-a">${op ? '▾' : '›'}</span></button>` +
+        (op ? `<div class="wb"><input class="inp kp-q" id="kp-q" type="search" placeholder="Hledat dárek, jméno, rok…" value="${esc(kpQ)}" autocomplete="off"><div id="kp-list">${kpHtml()}</div></div>` : '') + '</section>'; })() +
     `<button class="sh-cfg" id="w-person" style="margin-top:6px">+ Přidat člověka (babička, kamarád…)</button>
-    <div class="hint">Klepnutím na jméno se rozbalí přání, klepnutím na přání jeho podrobnosti. Když dáte „Koupím to já“, všichni uvidí, že je dárek zamluvený, aby se nekoupil dvakrát. Až dárek opravdu koupíte, klepněte na „Koupeno“ ✅. Když vaše přání koupil někdo, kdo v aplikaci není, klepněte u něj na „Koupil někdo jiný“. Společný dárek pro víc lidí (👥) – v úpravě u „Pro koho“ klepněte na víc jmen. Nápad na dárek pro někoho z rodiny se mu automaticky skryje (🤫) – v úpravě u „Kdo to uvidí“ si vyberete, kdo ho uvidí a kdo ne.</div></div>`;
+    <div class="hint">Klepnutím na jméno se rozbalí přání, klepnutím na přání jeho podrobnosti. Když dáte „Koupím to já“, všichni uvidí, že je dárek zamluvený, aby se nekoupil dvakrát. Až dárek opravdu koupíte, klepněte na „Koupeno“ ✅. Když vaše přání koupil někdo, kdo v aplikaci není, klepněte u něj na „Koupil někdo jiný“. Koupený dárek uložíte v jeho podrobnostech do „Koupeno v roce…“ (🎄 nebo 🎂); ze seznamu přání zmizí a najdete ho dole v „📦 Koupeno“. Co bylo tajné (🤫), zůstává tajné i tam. Společný dárek pro víc lidí (👥) – v úpravě u „Pro koho“ klepněte na víc jmen. Nápad na dárek pro někoho z rodiny se mu automaticky skryje (🤫) – v úpravě u „Kdo to uvidí“ si vyberete, kdo ho uvidí a kdo ne.</div></div>`;
   main.querySelectorAll('[data-o]').forEach(b => b.onclick = () => { wOcc = b.dataset.o; renderWishes(); });
   main.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { const k = b.dataset.s; wOpen.has(k) ? wOpen.delete(k) : wOpen.add(k); saveWO(); renderWishes(); });
   main.querySelectorAll('[data-w]').forEach(b => b.onclick = () => openWish(b.dataset.w));
@@ -828,6 +890,12 @@ function renderWishes(){
     Object.assign(w, patch); renderWishes(); toast(mine ? 'Zamluvení zrušeno' : 'Zamluveno – všichni uvidí, že to kupujete vy');
     let q = sb.from('wishes').update(patch).eq('id', w.id); if (!mine) q = q.is('reserved_by', null);
     const r = await q; if (r.error) toast('Uložení se nepovedlo'); loadWishes(); });
+  main.querySelectorAll('[data-s2]').forEach(b => b.onclick = () => { const w = wishes.find(x => x.id === b.dataset.s2); if (!w) return;
+    const o = b.dataset.to, y = giveYear(o), patch = { given_year: y, given_occasion: o };
+    if (w.reserved_by && !w.bought_at) patch.bought_at = new Date().toISOString();
+    if (wDet && wDet.endsWith('|' + w.id)){ wDet = null; closeSheet(); }
+    saveGiven(w, patch, 'Uloženo do „Koupeno v roce ' + y + '“ 📦'); });
+  const kp = $('#kp-list'); if (kp){ kpWire(kp); const i = $('#kp-q'); i.oninput = () => { kpQ = i.value; kp.innerHTML = kpHtml(); kpWire(kp); }; if (kpFocus){ i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
   wishFill();
 }
 /* podrobnosti přání se vykreslí v seznamu (skryté) a přesunou se do okna i se svými tlačítky */
@@ -858,7 +926,7 @@ function personEditor(p){
     paint(); sh.querySelectorAll('.p-cols button').forEach(b => b.onclick = () => { col = b.dataset.c; paint(); });
     if (!p) setTimeout(() => sh.querySelector('#p-n').focus(), 50);
     sh.querySelector('#p-x').onclick = closeSheet;
-    const del = sh.querySelector('#p-del'); if (del) del.onclick = async () => { if (!confirm('Odebrat „' + p.name + '“ i se všemi jeho přáními?')) return; closeSheet(); const pk = 'p:' + p.id;
+    const del = sh.querySelector('#p-del'); if (del) del.onclick = async () => { if (!confirm('Odebrat „' + p.name + '“ i se všemi jeho přáními, včetně uložených v Koupeno?')) return; closeSheet(); const pk = 'p:' + p.id;
       for (const w of wishes.filter(w => wKeys(w).includes(pk) && wKeys(w).length > 1)){ const rest = wKeys(w).filter(k => k !== pk), [tt, tid] = rest[0].split(':');
         const patch = { member_id: tt === 'm' ? tid : null, person_id: tt === 'p' ? tid : null, also_for: rest.slice(1) }; Object.assign(w, patch); await sb.from('wishes').update(patch).eq('id', w.id); }
       wPeople = wPeople.filter(x => x.id !== p.id); wishes = wishes.filter(w => w.person_id !== p.id); renderWishes(); const r = await sb.from('wish_people').delete().eq('id', p.id); if (r.error) toast('Smazání se nepovedlo'); loadWishes(); };
